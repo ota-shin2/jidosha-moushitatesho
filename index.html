@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自動車保有の申立書づくり（試作）</title>
+<meta name="claude:search" content="生活保護の申請で自動車の保有を認めてもらうための申立書を、質問に答えながら作るページの試作。ボタンで当てはまる事情を選び、自由記載欄に事情を書くと、申立書の形に整えて表示し、印刷やWord保存ができる。入力内容は端末の外に送らない。通勤用・通院等用の4種類と、処分指導の保留を求める申立書に対応。">
+<style>
+/* 設計メモ：1列の入力画面（最大720px）を1段階ずつ進め、最後に白い用紙として申立書を表示する。外部の部品は読み込まない。 */
+:root{
+  --bg:#eef1f0; --surface:#ffffff; --ink:#1c2a2e; --muted:#586a6f; --line:#c6d1d0;
+  --accent:#0f5c6e; --accent-ink:#ffffff; --note:#e2ebe9; --warn:#8a4b12;
+  --f-ui:"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Yu Gothic","Meiryo",sans-serif;
+  --f-doc:"MS Mincho","ＭＳ 明朝","Hiragino Mincho ProN","Yu Mincho","YuMincho",serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
+  --bg:#12191b; --surface:#1b2528; --ink:#e6edec; --muted:#a2b2b5; --line:#36464b;
+  --accent:#6cc3d3; --accent-ink:#0b1a1e; --note:#22302f; --warn:#e8b27a;}}
+:root[data-theme="dark"]{color-scheme:dark;
+  --bg:#12191b; --surface:#1b2528; --ink:#e6edec; --muted:#a2b2b5; --line:#36464b;
+  --accent:#6cc3d3; --accent-ink:#0b1a1e; --note:#22302f; --warn:#e8b27a;}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{font-size:17px}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--f-ui);line-height:1.75}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.wrap{max-width:720px;margin:0 auto;padding:20px 16px 64px;display:flex;flex-direction:column;gap:18px}
+h1{font-size:1.35rem;line-height:1.4;margin:0;text-wrap:balance}
+h2{font-size:1.12rem;line-height:1.5;margin:0;text-wrap:balance}
+p{margin:0}
+.tag{display:inline-block;font-size:.76rem;border:1px solid var(--line);border-radius:4px;padding:0 8px;color:var(--muted)}
+.privacy{background:var(--note);border-left:4px solid var(--accent);padding:12px 14px;font-size:.92rem}
+.steps{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0}
+.steps button{font:inherit;font-size:.8rem;line-height:1.3;padding:6px 10px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--muted);cursor:pointer}
+.steps button[aria-current="step"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.steps button:disabled{opacity:.45;cursor:not-allowed}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:20px 18px;display:flex;flex-direction:column;gap:18px}
+.basis{font-size:.82rem;color:var(--muted)}
+.field{display:flex;flex-direction:column;gap:6px}
+.field>label,.q{font-size:.95rem}
+.sub{font-size:.82rem;color:var(--muted)}
+input[type=text],input[type=date],input[type=time],textarea{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--muted);border-radius:6px;padding:10px 12px;width:100%;min-height:46px}
+textarea{min-height:130px;resize:vertical;line-height:1.7}
+.inline{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.inline input{width:7em}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media (max-width:520px){.row2{grid-template-columns:1fr}}
+.choices{display:flex;flex-direction:column;gap:8px}
+.choice{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--muted);border-radius:8px;padding:11px 12px;cursor:pointer;background:var(--surface)}
+.choice input{width:20px;height:20px;margin:4px 0 0;flex:none;accent-color:var(--accent)}
+.choice:has(input:checked){border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:var(--note)}
+.more{margin:-2px 0 4px 14px;padding:10px 12px;border-left:3px solid var(--accent);display:flex;flex-direction:column;gap:10px}
+details.hint{border:1px dashed var(--line);border-radius:6px;padding:8px 12px;font-size:.88rem}
+details.hint summary{cursor:pointer;color:var(--accent)}
+details.hint p{margin-top:8px;white-space:pre-line}
+.nav{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.btn{font:inherit;padding:11px 20px;border-radius:6px;border:1px solid var(--accent);background:var(--surface);color:var(--accent);cursor:pointer;min-height:46px}
+.btn.primary{background:var(--accent);color:var(--accent-ink)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.msg{font-size:.9rem;color:var(--warn)}
+.result{background:var(--note);padding:12px 14px;border-radius:6px;font-size:.95rem}
+/* 申立書の用紙（画面でも印刷でも白地に黒） */
+.paper-box{overflow-x:auto;border:1px solid var(--line);border-radius:4px}
+.paper{background:#fff;color:#000;font-family:var(--f-doc);font-size:12pt;line-height:1.33;padding:14mm 12mm;min-width:560px}
+.paper .title{text-align:center;font-size:16pt;font-weight:bold;margin-bottom:4pt}
+.paper .right{text-align:right}
+.paper .p,.paper .h{white-space:pre-wrap}
+.paper .h{margin-top:6pt}
+.paper .gap{height:6pt}
+.paper table{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:2pt}
+.paper td{border:1px solid #000;padding:2pt 4pt;vertical-align:top;white-space:pre-wrap;word-break:break-all;font-weight:normal}
+@page{size:A4;margin:15mm}
+@media print{
+  body{background:#fff}
+  .wrap{padding:0;max-width:none;display:block}
+  .wrap>*:not(#sec-done),#sec-done>*:not(.paper-box){display:none!important}
+  #sec-done{border:0;padding:0;display:block}
+  .paper-box{border:0;overflow:visible}
+  .paper{padding:0;min-width:0}
+}
+fieldset.grp{border:1px solid var(--line);border-radius:6px;padding:12px 14px;margin:0;display:flex;flex-direction:column;gap:12px}
+fieldset.grp legend{font-size:.9rem;color:var(--muted);padding:0 6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:8px">
+    <span class="tag" style="align-self:flex-start">試作版</span>
+    <h1>自動車保有の申立書づくり</h1>
+    <p class="sub">生活保護の申請にあたり、自動車の保有を認めるよう福祉事務所に求める申立書を、質問に答えながら作ります。</p>
+  </header>
+
+  <p class="privacy">入力した内容は、この端末の外に送信されません。保存もされません。ページを閉じると消えます。</p>
+
+  <ol class="steps" id="steps"></ol>
+
+  <!-- 書式を選ぶ -->
+  <section class="card" id="sec-type" data-step="書式を選ぶ">
+    <h2>はじめに、使う書式を選びます</h2>
+    <div class="field">
+      <span class="q">自動車を使う目的は、どれですか。</span>
+      <div class="choices">
+        <label class="choice"><input type="radio" name="purpose" id="p-work" value="work" checked>仕事に通うため（通勤）</label>
+        <label class="choice"><input type="radio" name="purpose" id="p-visit" value="visit">病院・学校・施設などに通うため（通院・通学・通所）</label>
+        <label class="choice"><input type="radio" name="purpose" id="p-restart" value="restart">今は働いていないが、仕事を再開したら通勤に使う見込み</label>
+      </div>
+    </div>
+    <div class="field" id="q-dis">
+      <span class="q">障害や病気のために、公共交通機関を使うことが難しいですか。</span>
+      <div class="choices">
+        <label class="choice"><input type="radio" name="dis" id="d-no" value="no" checked>いいえ（住んでいる地域や通う先の交通の便が悪い）</label>
+        <label class="choice"><input type="radio" name="dis" id="d-yes" value="yes">はい</label>
+      </div>
+      <details class="hint"><summary>障害者手帳がない場合</summary><p>障害者手帳を持っていることは、条件ではありません。手帳がなくても、公共交通機関の利用が難しい障害や病気があれば、「はい」を選んでください。</p></details>
+    </div>
+    <p class="result" id="type-result"></p>
+    <details class="hint" data-t="E" open><summary>処分指導の保留とは</summary><p id="hint-horyu"></p></details>
+  </section>
+
+  <!-- 障害 -->
+  <section class="card" id="sec-dis" data-t="CD" data-step="障害" hidden>
+    <div><h2>障害について</h2><p class="basis" data-basis="dis"></p></div>
+    <div class="field">
+      <span class="q">障害の種別（当てはまるものを、すべて選んでください）</span>
+      <div class="choices">
+        <label class="choice"><input type="checkbox" id="ds1" data-k="ds1">身体障害</label>
+        <label class="choice"><input type="checkbox" id="ds2" data-k="ds2">精神障害</label>
+        <label class="choice"><input type="checkbox" id="ds3" data-k="ds3">その他</label>
+        <div class="more" data-if="ds3" hidden><div class="field"><label for="ds3text">どのような状態かを、具体的に書いてください（自由記載）</label><textarea id="ds3text" data-k="ds3text" style="min-height:90px"></textarea></div></div>
+      </div>
+    </div>
+    <div class="field"><label for="dsgrade">障害の等級等</label><span class="sub">例：身体障害者手帳○級、精神障害者保健福祉手帳○級。手帳がない場合は、空欄でかまいません。</span><input type="text" id="dsgrade" data-k="dsgrade" autocomplete="off"></div>
+    <details class="hint"><summary>「障害」について</summary><p id="hint-shougai"></p></details>
+  </section>
+
+  <!-- 公共交通機関（交通不便・通勤のみ） -->
+  <section class="card" id="sec-pub" data-t="A" data-step="公共交通機関" hidden>
+    <div><h2>公共交通機関の利用が著しく困難であること</h2><p class="basis" data-basis="pub"></p></div>
+    <div class="field">
+      <span class="q">当てはまるものを、すべて選んでください。</span>
+      <div class="choices">
+        <label class="choice"><input type="checkbox" id="a1" data-k="a1">公共交通機関の利用が著しく困難な地域に住んでいる</label>
+        <label class="choice"><input type="checkbox" id="a2" data-k="a2">公共交通機関の利用が著しく困難な地域に勤務先がある</label>
+        <label class="choice"><input type="checkbox" id="a3" data-k="a3">深夜勤務等の業務に従事している</label>
+      </div>
+    </div>
+    <details class="hint"><summary>「公共交通機関の利用が著しく困難」とは</summary><p class="hint-koukyou"></p></details>
+  </section>
+
+  <!-- 通院先など -->
+  <section class="card" id="sec-visit" data-t="BD" data-step="通院先など" hidden>
+    <div><h2>自動車で定期的に通っている先</h2><p class="basis" data-basis="visit"></p></div>
+    <p class="sub">病院のほか、学校、施設なども書けます。3か所まで書けます。2か所目、3か所目は、なければ空欄のままにします。</p>
+    <fieldset class="grp"><legend>1か所目</legend>
+      <div class="field"><label for="v1n">通院先等の名前</label><input type="text" id="v1n" data-k="v1n" autocomplete="off"></div>
+      <div class="field"><label for="v1a">所在地</label><input type="text" id="v1a" data-k="v1a" autocomplete="off"></div>
+      <div class="field"><label for="v1f">訪問の頻度</label><span class="sub">例：月2回、週1回</span><input type="text" id="v1f" data-k="v1f" autocomplete="off"></div>
+    </fieldset>
+    <fieldset class="grp"><legend>2か所目</legend>
+      <div class="field"><label for="v2n">通院先等の名前</label><input type="text" id="v2n" data-k="v2n" autocomplete="off"></div>
+      <div class="field"><label for="v2a">所在地</label><input type="text" id="v2a" data-k="v2a" autocomplete="off"></div>
+      <div class="field"><label for="v2f">訪問の頻度</label><input type="text" id="v2f" data-k="v2f" autocomplete="off"></div>
+    </fieldset>
+    <fieldset class="grp"><legend>3か所目</legend>
+      <div class="field"><label for="v3n">通院先等の名前</label><input type="text" id="v3n" data-k="v3n" autocomplete="off"></div>
+      <div class="field"><label for="v3a">所在地</label><input type="text" id="v3a" data-k="v3a" autocomplete="off"></div>
+      <div class="field"><label for="v3f">訪問の頻度</label><input type="text" id="v3f" data-k="v3f" autocomplete="off"></div>
+    </fieldset>
+    <details class="hint"><summary>「通院・通学・通所」について</summary><p id="hint-tsuuin"></p></details>
+    <details class="hint"><summary>通う回数が少ない場合（「定期的」について）</summary><p id="hint-teiki"></p></details>
+  </section>
+
+  <!-- 交通の事情 -->
+  <section class="card" id="sec-transit" data-t="ABCD" data-step="交通の事情" hidden>
+    <div><h2 data-lw="自動車以外では通勤できないか、通勤がきわめて困難であること" data-lv="公共交通機関などでは通えない事情"></h2><p class="basis" data-basis="transit"></p></div>
+    <div class="field" data-t="AC"><label for="work">勤務先の名前と所在地</label><input type="text" id="work" data-k="work" autocomplete="off"></div>
+    <div class="row2" data-t="AC">
+      <div class="field"><label for="dist">自宅からの距離</label><div class="inline"><input type="text" id="dist" data-k="dist" inputmode="decimal" autocomplete="off"><span>km</span></div></div>
+      <div class="field"><label for="cartime">自家用車での移動時間</label><div class="inline"><input type="text" id="cartime" data-k="cartime" inputmode="numeric" autocomplete="off"><span>分</span></div></div>
+    </div>
+    <div class="field"><label for="route">公共交通機関を使う場合の経路</label><span class="sub" data-lw="自宅から勤務先までの順に書きます。例：徒歩→○○バス停→○○駅→徒歩→勤務先" data-lv="自宅から通院先等までの順に書きます。例：徒歩→○○バス停→○○駅→徒歩→○○病院"></span><input type="text" id="route" data-k="route" autocomplete="off"></div>
+    <div class="field"><span class="q">公共交通機関の本数</span>
+      <div class="inline"><label for="perday">１日</label><input type="text" id="perday" data-k="perday" inputmode="numeric" autocomplete="off"><span>本</span>
+      <label for="perhour" style="margin-left:12px">１時間</label><input type="text" id="perhour" data-k="perhour" inputmode="numeric" autocomplete="off"><span>本</span></div>
+    </div>
+    <div class="field">
+      <span class="q" data-lw="通勤が困難な理由（当てはまるものを、すべて選んでください）" data-lv="公共交通機関の利用が困難な理由（当てはまるものを、すべて選んでください）"></span>
+      <div class="choices">
+        <label class="choice"><input type="checkbox" id="r1" data-k="r1">駅・バス停までの距離が遠い</label>
+        <div class="more" data-if="r1" hidden>
+          <div class="inline"><label for="r1home" data-la="自宅から最寄りのバス停・駅まで" data-lo="最寄りのバス停・駅まで"></label><input type="text" id="r1home" data-k="r1home" inputmode="numeric" autocomplete="off"><span>分</span></div>
+          <div class="inline" data-t="A"><label for="r1work">勤務先から最寄りのバス停・駅まで</label><input type="text" id="r1work" data-k="r1work" inputmode="numeric" autocomplete="off"><span>分</span></div>
+        </div>
+        <label class="choice"><input type="checkbox" id="r2" data-k="r2"><span data-lw="公共交通機関を使うと、職場までの通勤時間が長い" data-lv="公共交通機関を使うと、通院先等までの移動時間が長い"></span></label>
+        <div class="more" data-if="r2" hidden>
+          <div class="inline"><label for="r2time" data-lw="自宅から職場まで" data-lv="自宅から通院先等まで"></label><input type="text" id="r2time" data-k="r2time" inputmode="numeric" autocomplete="off"><span>分</span></div>
+        </div>
+        <label class="choice"><input type="checkbox" id="r3" data-k="r3">公共交通機関を使うと、乗り継ぎ回数が多い</label>
+        <div class="more" data-if="r3" hidden>
+          <div class="inline"><label for="r3n">乗り継ぎ回数</label><input type="text" id="r3n" data-k="r3n" inputmode="numeric" autocomplete="off"><span>回</span></div>
+        </div>
+        <div class="choices" data-t="A"><label class="choice"><input type="checkbox" id="r4" data-k="r4">深夜業務等のため、公共交通機関の利用ができない</label></div>
+        <div class="choices" data-t="CD">
+          <label class="choice"><input type="checkbox" id="rd" data-k="rd">障害・病気のため、公共交通機関の利用ができない</label>
+          <div class="more" data-if="rd" hidden><div class="field"><label for="rdwhy">その理由（自由記載）</label><textarea id="rdwhy" data-k="rdwhy" style="min-height:90px"></textarea></div></div>
+        </div>
+        <div class="choices" data-t="AC">
+          <label class="choice"><input type="checkbox" id="r5" data-k="r5">公共交通機関を使うと、始業に間に合わない、または帰宅できない</label>
+          <div class="more" data-if="r5" hidden><div class="more-in" data-t="A">
+            <div class="inline"><label for="r5s">始業時間</label><input type="time" id="r5s" data-k="r5s" style="width:9em"></div>
+            <div class="inline" style="margin-top:10px"><label for="r5e">終業時間</label><input type="time" id="r5e" data-k="r5e" style="width:9em"></div>
+          </div><p class="sub" data-t="C">始業・終業の時間などは、下の「その他」に書けます。</p></div>
+        </div>
+        <div class="choices" data-t="BD"><label class="choice"><input type="checkbox" id="rs" data-k="rs">公共交通機関を使うと、通院の負担から症状が悪化するおそれがある</label></div>
+        <div class="choices" data-t="BCD">
+          <label class="choice"><input type="checkbox" id="ro" data-k="ro">その他</label>
+          <div class="more" data-if="ro" hidden><div class="field"><label for="rotext">その他の事情（自由記載）</label><span class="sub">書いた文章は、そのまま申立書に入ります。年齢、体調、雨や雪の日のことなどを書いてください。</span><textarea id="rotext" data-k="rotext"></textarea></div></div>
+        </div>
+        <div class="choices" data-t="BD"><label class="choice"><input type="checkbox" id="rt" data-k="rt">他の制度の送迎サービス、家族などによる送迎、医療機関等の送迎サービスなどを使うことが難しい</label></div>
+      </div>
+    </div>
+    <div class="field" data-t="A"><label for="other">その他の具体的な事情（自由記載）</label>
+      <span class="sub">書いた文章は、そのまま申立書に入ります。年齢、体調、雨や雪の日のこと、保育所への送迎などを書いてください。</span>
+      <textarea id="other" data-k="other"></textarea>
+    </div>
+    <details class="hint" data-t="BCD"><summary>「公共交通機関の利用が著しく困難」とは</summary><p class="hint-koukyou"></p></details>
+    <details class="hint" data-t="AC"><summary>保育所等の送迎のために自動車が必要な場合</summary><p id="hint-hoiku"></p></details>
+  </section>
+
+  <!-- 自動車 -->
+  <section class="card" id="sec-car" data-t="ABCD" data-step="自動車" hidden>
+    <div><h2>保有する自動車について</h2><p class="basis" data-basis="car"></p><p class="basis">自動車検査証（車検証）を見ながら入力してください。</p></div>
+    <div class="row2">
+      <div class="field"><label for="regno">登録番号</label><input type="text" id="regno" data-k="regno" autocomplete="off"></div>
+      <div class="field"><label for="cc">排気量</label><div class="inline"><input type="text" id="cc" data-k="cc" inputmode="numeric" autocomplete="off"><span>cc</span></div></div>
+      <div class="field"><label for="model">車種・メーカー</label><input type="text" id="model" data-k="model" autocomplete="off"></div>
+      <div class="field"><label for="year">年式</label><input type="text" id="year" data-k="year" autocomplete="off"></div>
+      <div class="field"><label for="owner">所有者</label><input type="text" id="owner" data-k="owner" autocomplete="off"></div>
+      <div class="field"><label for="user">使用者</label><input type="text" id="user" data-k="user" autocomplete="off"></div>
+    </div>
+    <div class="choices" data-t="D"><label class="choice"><input type="checkbox" id="kaizo" data-k="kaizo">構造上、身体障害者用に改造されている</label></div>
+    <details class="hint" data-t="ABD"><summary>「処分価値が小さい」とは</summary><p id="hint-shobun"></p></details>
+  </section>
+
+  <!-- 収入と維持費（交通不便・通勤のみ） -->
+  <section class="card" id="sec-income" data-t="A" data-step="収入と維持費" hidden>
+    <div><h2>勤務による収入が、自動車の維持費を大きく上回ること</h2><p class="basis" data-basis="income"></p></div>
+    <div class="field"><label for="income">就労によって得られる収入額（見込み）</label><div class="inline"><input type="text" id="income" data-k="income" inputmode="numeric" autocomplete="off" style="width:10em"><span>円</span></div></div>
+    <div class="field"><label for="cost">自動車の維持費（ガソリン代・駐車場代等）</label><div class="inline"><input type="text" id="cost" data-k="cost" inputmode="numeric" autocomplete="off" style="width:10em"><span>円</span></div></div>
+  </section>
+
+  <!-- 維持費の調達 -->
+  <section class="card" id="sec-maint" data-t="BD" data-step="維持費" hidden>
+    <div><h2>自動車の維持費を、どのようにまかなうか</h2><p class="basis" data-basis="maint"></p></div>
+    <div class="field">
+      <span class="q">予定している維持費の調達方法（当てはまるものを、すべて選んでください）</span>
+      <div class="choices">
+        <div class="choices" data-t="D"><label class="choice"><input type="checkbox" id="m1" data-k="m1">生活保護費の障害者加算</label></div>
+        <label class="choice"><input type="checkbox" id="m2" data-k="m2">親族からの援助</label>
+        <label class="choice"><input type="checkbox" id="m3" data-k="m3">その他</label>
+        <div class="more" data-if="m3" hidden><div class="field"><label for="m3text">その他の調達方法（自由記載）</label><input type="text" id="m3text" data-k="m3text" autocomplete="off"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 運転者 -->
+  <section class="card" id="sec-driver" data-t="BD" data-step="運転する人" hidden>
+    <div><h2>自動車を運転する人</h2><p class="basis" data-basis="driver"></p></div>
+    <p class="sub">2人まで書けます。本人が運転する場合は、関係の欄に「本人」と書きます。</p>
+    <div class="row2">
+      <div class="field"><label for="dr1">運転者（1人目）</label><input type="text" id="dr1" data-k="dr1" autocomplete="off"></div>
+      <div class="field"><label for="dr1r" data-lb="当該者（通院等をする人）との関係" data-ld="障害（児）者との関係"></label><input type="text" id="dr1r" data-k="dr1r" autocomplete="off"></div>
+      <div class="field"><label for="dr2">運転者（2人目）</label><input type="text" id="dr2" data-k="dr2" autocomplete="off"></div>
+      <div class="field"><label for="dr2r" data-lb="当該者（通院等をする人）との関係" data-ld="障害（児）者との関係"></label><input type="text" id="dr2r" data-k="dr2r" autocomplete="off"></div>
+    </div>
+  </section>
+
+  <!-- 日付・氏名 -->
+  <section class="card" id="sec-name" data-step="日付・氏名" hidden>
+    <div><h2>日付、宛先、氏名</h2><p class="basis">空欄のまま進み、印刷してから手書きすることもできます。</p></div>
+    <div class="field"><label for="date">提出する日</label><input type="date" id="date" data-k="date" style="max-width:14em"></div>
+    <div class="field"><label for="office">提出先の福祉事務所の名前</label><span class="sub">例：○○市福祉事務所。空欄の場合は「福祉事務所長　殿」となります。</span><input type="text" id="office" data-k="office" autocomplete="off"></div>
+    <div class="field"><label for="name">氏名</label><input type="text" id="name" data-k="name" autocomplete="off"></div>
+    <div class="field">
+      <label class="choice"><input type="checkbox" id="hasagent" data-k="hasagent">代理人（弁護士など）がいる</label>
+      <div class="more" data-if="hasagent" hidden><div class="field"><label for="agent">代理人の氏名</label><input type="text" id="agent" data-k="agent" autocomplete="off"></div></div>
+    </div>
+  </section>
+
+  <!-- できあがり -->
+  <section class="card" id="sec-done" data-step="できあがり" hidden>
+    <h2>申立書ができました</h2>
+    <p class="sub" data-t="ABCD">内容を確かめてください。直すときは、上の段階の名前を押して戻ります。自動車検査証（車検証）の写しを添えて、生活保護の申請書と一緒に福祉事務所に提出します。</p>
+    <p class="sub" data-t="E">内容を確かめてください。直すときは、上の段階の名前を押して戻ります。生活保護の申請書と一緒に福祉事務所に提出します。</p>
+    <div class="inline">
+      <button type="button" class="btn primary" id="btn-print">印刷する／PDFで保存する</button>
+      <button type="button" class="btn" id="btn-word">Wordで保存する</button>
+    </div>
+    <p class="msg" id="out-msg" role="status"></p>
+    <div class="paper-box"><div class="paper" id="paper"></div></div>
+    <details class="hint" open><summary>提出しても、認められないと言われた場合</summary><p id="hint-fuka"></p></details>
+    <details class="hint" data-t="ABCD"><summary>保有が認められた後のこと</summary><p id="hint-ato"></p></details>
+  </section>
+
+  <div class="nav">
+    <button type="button" class="btn" id="btn-back">戻る</button>
+    <button type="button" class="btn primary" id="btn-next">次へ</button>
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+var S={}, cur=0, T="A", steps=[];
+var $=function(id){return document.getElementById(id);};
+var all=function(q){return Array.prototype.slice.call(document.querySelectorAll(q));};
+
+/* ひな形（2021年4月24日版）の「記入に当たっての注意事項」 */
+var HINT={
+ koukyou:"生活保護別冊問答集問３－１６では「例えば、駅やバス停までの所要時間や、公共交通機関の1日あたりの運行本数‥‥等を勘案したうえで、自動車によらずに通勤することが現実に可能かどうかという観点から実施機関で総合的に判断されたい」としています。\nこの点については、バス降車時間8時15分から1.2キロを徒歩で歩き8時半までに出勤しなければならないが、年齢（63歳）及び雨天時等を考慮すれば確実に通勤可能とは判断できないと判断した福岡県知事平成23年９月9日裁決等があります。\nそのため、「公共交通機関の利用が著しく困難」かどうかは、その人の生活状況から具体的に判断する必要があります。\n「その他」の欄を使って、年齢や悪天候の場合のことなどを記入することも検討してください。",
+ hoiku:"保育所等への送迎には自動車による以外に通勤する方法が全く無いか、又は通勤することが極めて困難な場合については、生活保護別冊問答集問３－１７において、公共交通機関の利用が可能な保育所等への転入所を検討すべきとしつつ、\n①公共交通機関の利用が可能な保育所等が全くない場合\n②若しくはあっても転入所が極めて困難である場合\n③又は転入所することが適当ではないと福祉事務所が判断する場合\nには保有を認めてよいとされています。\nこのような場合は、「その他」の欄に、保育所への送迎距離・時間などを記入してください。",
+ shobun:"「処分価値が小さい」とは、当該世帯の最低生活費の6か月分程度と考えます。\nなお、登録からおよそ５年以上経過した自動車については、処分価値が無いと考えるのが一般的です。",
+ shougai:"生活保護別冊問答集問３－１５では「身体障害者手帳所持者を標準とし、障害の程度、種類及び地域の交通事情、世帯構成等を総合的に検討して個別に判断することとされたい」としています。\n手帳の有無を問わず、公共交通機関の利用が困難な障害や疾病等があれば診断書等を根拠に柔軟に判断することになります。\nそのため、障害者手帳が無い場合は、「その他」を選んで、どのような状態かを具体的に記入してください。",
+ tsuuin:"大阪地裁平成25年4月19日判決（賃金と社会保障1591・92号64頁）は「厳密な意味では医療や教育を目的とする施設ではなくても、障害者の生活維持及び自立の助長のため必要不可欠な施設等への定期的な訪問が『通所』に該当する場合もあると考えられる」と幅広く解釈しています。",
+ teiki:"通院回数や通院頻度が多いことが要件とはされていないため、通院頻度が少ないとしても定期的な通院の必要性があると判断されます（大阪地裁平成25年4月19日判決（賃金と社会保障1591・92号64頁）参照）。",
+ horyu:"すぐには働いていなくても、仕事を再開するときに通勤で自動車を使う見込みがある場合に、自動車の処分指導を、概ね6か月の間、行わないよう求めるものです（生活保護実施要領課長通知第３の９－２）。",
+ fuka:"自動車保有を求めたのに対して、福祉事務所が認められないと言っている場合でも、その判断が誤っていることがあります。\nこのような場合には、各地の生活保護ネットワークや生活と健康を守る会などの支援団体に相談してください。",
+ ato:"（１）保有容認目的外使用について\n保有を容認された自動車については、保有を認められた目的（通勤や通院）以外には使用しないよう求められることがあります。\nしかし、例えば大阪地裁平成25年4月19日判決（賃金と社会保障1591・92号64頁）では、「当該自動車を通院等以外の日常生活上の目的のために利用することは、被保護者の自立助長（同法１条）及びその保有する資産の活用（同法４条１項）という観点から、むしろ当然に認められるというべきである」としています。\n（２）経費について\n通勤用として保有が認められた自動車のガソリン代、車検代、任意保険料等の維持費全般については、「勤労に伴う必要経費」として収入から控除することができます。\nそのため、これらのかかった費用は、収入申告の際に福祉事務所に申告すべきです。"
+};
+Object.keys(HINT).forEach(function(k){
+  var el=$("hint-"+k); if(el) el.textContent=HINT[k];
+  all(".hint-"+k).forEach(function(e){e.textContent=HINT[k];});
+});
+
+/* 書式ごとの題名と、項目の見出し（ひな形のとおり） */
+var N9="（課長通知第３の９）", N12="（課長通知第３の１２）";
+var TSUKIN="自動車による以外に通勤する方法が全くないか、または通勤することがきわめて困難であること"+N9;
+var TSUIN="通院・通学・通所のために定期的に自動車が利用されることが明らかな場合であること"+N12;
+var KOUKYO="公共交通機関の利用が不可能又は著しく困難であり、他法他施策による送迎サービス・扶養義務者等による送迎等の活用が困難であり、タクシーでの移送に比べ社会通念上妥当である等、自動車による通院が真にやむを得ない状況であることが明らかであること"+N12;
+var IJI="自動車の維持費（ガソリン代除く）が他の援助（維持費に充てることを特定したものに限る。）、他施策の活用等により、確実にまかなわれる見通しがあること"+N12;
+var FORM={
+ A:{label:"交通不便・通勤",title:"通勤用自動車保有に関する申立書",order:["pub","transit","car","income"],head:{
+    pub:"公共交通機関の利用が著しく困難であること"+N9, transit:TSUKIN,
+    car:"保有が社会的に適当と認められること及び自動車の処分価値が小さく、通勤に必要な範囲の自動車であること"+N9,
+    income:"当該勤務に伴う収入が自動車の維持費を大きく上回ること"+N9}},
+ B:{label:"交通不便・通院等",title:"通院等用自動車保有に関する申立書",order:["visit","transit","car","maint","driver"],head:{
+    visit:TSUIN, transit:KOUKYO,
+    car:"自動車の処分価値が小さく、通院等に必要最小限のもの（排気量がおおむね２０００ｃｃ以下）であること"+N12,
+    maint:IJI, driver:"当該者自身又は専ら当該者のために生計同一者もしくは常時介護者が運転する場合であること"+N12}},
+ C:{label:"障害・通勤",title:"通勤用自動車保有に関する申立書",order:["dis","transit","car"],head:{
+    dis:"障害者であること"+N9, transit:TSUKIN, car:"保有が社会的に適当と認められること"+N9}},
+ D:{label:"障害・通院等",title:"通院等用自動車保有に関する申立書",order:["dis","visit","transit","car","maint","driver"],head:{
+    dis:"障害者であること"+N12, visit:TSUIN, transit:KOUKYO,
+    car:"自動車の処分価値が小さく、又は構造上身体障害者用に改造してあるものであって、通院等に必要最小限のもの（排気量がおおむね２０００ｃｃ以下）であること"+N12,
+    maint:IJI, driver:"障害者自身又は専ら障害（児）者のために生計同一者もしくは常時介護者が運転する場合であること"+N12}},
+ E:{label:"処分指導の保留",title:"通勤用自動車保有に関する申立書",order:[],head:{}}
+};
+var ZEN="０１２３４５６７８９";
+function headOf(key){var i=FORM[T].order.indexOf(key); return ZEN.charAt(i+1)+"　"+FORM[T].head[key];}
+
+/* ---- 入力の読み取りと、書式に合わせた画面の切り替え ---- */
+function readAll(){
+  all("[data-k]").forEach(function(el){ S[el.dataset.k]= el.type==="checkbox" ? el.checked : el.value.trim(); });
+  all("[data-if]").forEach(function(el){ el.hidden=!S[el.dataset["if"]]; });
+}
+function applyType(){
+  var p=document.querySelector("input[name=purpose]:checked").value;
+  var d=document.querySelector("input[name=dis]:checked").value;
+  T = p==="restart" ? "E" : (p==="work" ? (d==="yes"?"C":"A") : (d==="yes"?"D":"B"));
+  $("q-dis").hidden=(p==="restart");
+  $("type-result").textContent="使う書式：「"+(T==="E"?"処分指導の保留を求める申立書":FORM[T].title+"（"+FORM[T].label+"）")+"」";
+  var work=(T==="A"||T==="C");
+  all("[data-t]").forEach(function(el){ if(el.tagName!=="SECTION") el.hidden=(el.dataset.t.indexOf(T)<0); });
+  all("[data-lw]").forEach(function(el){ el.textContent= work?el.dataset.lw:el.dataset.lv; });
+  all("[data-la]").forEach(function(el){ el.textContent= T==="A"?el.dataset.la:el.dataset.lo; });
+  all("[data-lb]").forEach(function(el){ el.textContent= T==="D"?el.dataset.ld:el.dataset.lb; });
+  all("[data-basis]").forEach(function(el){ var k=el.dataset.basis; el.textContent= FORM[T].head[k] ? "申立書の「"+headOf(k)+"」に入ります。" : ""; });
+  steps=all("section[data-step]").filter(function(s){ return !s.dataset.t || s.dataset.t.indexOf(T)>=0; });
+  var ol=$("steps"); ol.textContent="";
+  steps.forEach(function(s,i){
+    var li=document.createElement("li"), b=document.createElement("button");
+    b.type="button"; b.textContent=(i+1)+" "+(s.id==="sec-transit"&&work?"通勤の事情":s.dataset.step);
+    if(i===cur) b.setAttribute("aria-current","step");
+    b.addEventListener("click",function(){go(i);}); li.appendChild(b); ol.appendChild(li);
+  });
+}
+
+/* ---- 申立書の中身を組み立てる（画面表示とWordの両方で使う） ---- */
+function sp(n){return new Array(n+1).join("　");}
+function v(x,n){return x?x:sp(n);}
+function ck(b){return b?"☑":"□";}
+function wareki(iso){
+  var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(iso||""); if(!m) return "年"+sp(3)+"月"+sp(3)+"日";
+  var y=+m[1], mo=+m[2], d=+m[3];
+  var era = (y>2019||(y===2019&&mo>=5)) ? "令和"+(y-2018) : y+"";
+  return (era==="令和1"?"令和元":era)+"年"+mo+"月"+d+"日";
+}
+function hm(t){var m=/^(\d{2}):(\d{2})$/.exec(t||""); return m?(+m[1])+"："+m[2]:sp(2)+"："+sp(2);}
+/* 「□その他（　）」のように、チェックと自由記載を1つの項目にする */
+function paren(on,label,text,n){
+  var t=(on&&text)?text.split(/\r?\n/):[sp(n)];
+  t[0]=ck(on)+label+"（"+t[0]; t[t.length-1]+="）"; return t;
+}
+function carRows(){return [
+  [{text:"登録番号"},{text:S.regno||""},{text:"排気量"},{text:S.cc?S.cc+"cc":""}],
+  [{text:"車種・メーカー"},{text:S.model||""},{text:"年式"},{text:S.year||""}],
+  [{text:"所有者"},{text:S.owner||""},{text:"使用者"},{text:S.user||""}]];}
+function buildDoc(){
+  var d=[], F=FORM[T], work=(T==="A"||T==="C");
+  d.push({t:"title",text:F.title});
+  d.push({t:"right",text:wareki(S.date)});
+  d.push({t:"p",text:(S.office?S.office+"長":"福祉事務所長")+"　殿"});
+  d.push({t:"right",text:"氏名　"+v(S.name,10)+sp(2)+"印"});
+  if(S.hasagent) d.push({t:"right",text:"上記代理人　"+v(S.agent,10)+sp(2)+"印"});
+  if(T==="E"){
+    d.push({t:"gap"});
+    d.push({t:"p",text:"　就労を再開する際には通勤に自動車を利用することが見込まれます。"});
+    d.push({t:"p",text:"そこで、生活保護実施要領課長通知第３の９－２に基づき、概ね６か月の間は自動車の処分指導を行わないこと、概ね６か月の経過後も就労阻害要因がなく、具体的に就労による自立に向けた活動が行われている場合は、さらに６か月の範囲内において処分指導を行わないことを求めます。"});
+    d.push({t:"right",text:"以　上"});
+    return d;
+  }
+  d.push({t:"h",text:"　以下の理由から自動車保有を認めるよう求めます。"});
+  F.order.forEach(function(key){
+    d.push({t:"h",text:headOf(key)});
+    if(key==="pub"){
+      d.push({t:"table",rows:[[{text:"困難である理由"},{span:3,text:[
+        ck(S.a1)+"利用が著しく困難な地域に居住", ck(S.a2)+"利用が著しく困難な地域に勤務先", ck(S.a3)+"深夜勤務等の業務に従事"]}]]});
+    }
+    if(key==="dis"){
+      d.push({t:"table",rows:[
+        [{text:"障害の種別"},{span:3,text:[ck(S.ds1)+"身体障害"+sp(2)+ck(S.ds2)+"精神障害"].concat(paren(S.ds3,"その他",S.ds3text,14))}],
+        [{text:"障害の等級等"},{span:3,text:S.dsgrade||""}]]});
+    }
+    if(key==="visit"){
+      d.push({t:"table",cols:[19,27,27,27],rows:[
+        [{text:"通院先等"},{text:"①"+(S.v1n||"")},{text:"②"+(S.v2n||"")},{text:"③"+(S.v3n||"")}],
+        [{text:"所在地"},{text:"①"+(S.v1a||"")},{text:"②"+(S.v2a||"")},{text:"③"+(S.v3a||"")}],
+        [{text:"訪問の頻度"},{text:"①"+(S.v1f||"")},{text:"②"+(S.v2f||"")},{text:"③"+(S.v3f||"")}]]});
+    }
+    if(key==="transit"){
+      var why=[ck(S.r1)+"駅・バス停までの距離が遠い。"];
+      if(T==="A"){
+        why.push("　自宅から最寄りのバス停・駅までの所要時間　"+v(S.r1&&S.r1home,3)+"分");
+        why.push("　勤務先から最寄りのバス停・駅までの所要時間　"+v(S.r1&&S.r1work,3)+"分");
+      }else why.push("　最寄りのバス停・駅までの所要時間　"+v(S.r1&&S.r1home,3)+"分");
+      why.push(ck(S.r2)+"（公共交通機関を使った場合）"+(work?"職場までの通勤時間が長い。":"通院先等までの移動時間が長い。"));
+      why.push("　自宅から"+(work?"職場":"通院先等")+"までの所要時間　"+v(S.r2&&S.r2time,3)+"分");
+      why.push(ck(S.r3)+"（公共交通機関を使った場合）乗り継ぎ回数が多い。");
+      why.push("　乗り継ぎ回数　"+v(S.r3&&S.r3n,3)+"回");
+      if(T==="A") why.push(ck(S.r4)+"深夜業務等のため、公共交通機関の利用ができない。");
+      if(T==="C"||T==="D"){
+        why.push(ck(S.rd)+"障害・病気のため、公共交通機関の利用ができない。");
+        var rw=(S.rd&&S.rdwhy)?S.rdwhy.split(/\r?\n/):[sp(16)];
+        rw[0]="　理由（"+rw[0]; rw[rw.length-1]+="）"; why=why.concat(rw);
+      }
+      if(work) why.push(ck(S.r5)+"（公共交通機関を使った場合）始業に間に合わない又は帰宅できない。");
+      if(T==="A"){
+        why.push("　始業時間（"+hm(S.r5&&S.r5s)+"）　終業時間（"+hm(S.r5&&S.r5e)+"）");
+        why.push("＊その他の具体的な事情を以下に記載する。");
+        why=why.concat(S.other?S.other.split(/\r?\n/):["","",""]);
+      }
+      if(!work) why.push(ck(S.rs)+"（公共交通機関を使った場合）通院の負担から症状が悪化するおそれ。");
+      if(T!=="A") why=why.concat(paren(S.ro,"その他",S.rotext,16));
+      if(!work) why.push(ck(S.rt)+"他法他施策による送迎サービス、扶養義務者等による送迎、医療機関等の送迎サービス等の活用困難。");
+      var rows=[];
+      if(work){
+        rows.push([{text:"勤務先名・所在地"},{span:3,text:S.work||""}]);
+        rows.push([{text:"自宅からの距離"},{text:S.dist?S.dist+"km":""},{text:"移動時間（自家用車）"},{text:S.cartime?S.cartime+"分":""}]);
+      }
+      rows.push([{text:"公共交通機関を使う場合の経路"},{span:3,text:"自宅→"+(S.route||"")}]);
+      rows.push([{text:"公共交通機関の本数"},{span:3,text:"１日　"+v(S.perday,3)+"本"+sp(2)+"１時間　"+v(S.perhour,3)+"本"}]);
+      rows.push([{text:work?"通勤が困難な理由":"公共交通機関の利用が困難な理由"},{span:3,text:why}]);
+      d.push({t:"table",rows:rows});
+    }
+    if(key==="car"){
+      var cr=carRows();
+      if(T==="D") cr.push([{span:4,text:ck(S.kaizo)+"構造上身体障害者用に改造されている。"}]);
+      d.push({t:"table",rows:cr});
+    }
+    if(key==="income"){
+      d.push({t:"table",rows:[
+        [{span:2,text:"就労によって得られる収入額（見込み）"},{span:2,text:v(S.income,8)+"円"}],
+        [{span:2,text:"自動車の維持費（ガソリン代・駐車場代等）"},{span:2,text:v(S.cost,8)+"円"}]]});
+    }
+    if(key==="maint"){
+      var m=[(T==="D"?ck(S.m1)+"生活保護費の障害者加算"+sp(2):"")+ck(S.m2)+"親族からの援助"].concat(paren(S.m3,"その他",S.m3text,8));
+      d.push({t:"table",rows:[[{text:"予定している維持費の調達方法"},{span:3,text:m}]]});
+    }
+    if(key==="driver"){
+      var rel=(T==="D"?"障害（児）者との関係":"当該者との関係");
+      d.push({t:"table",rows:[
+        [{text:"運転者"},{text:S.dr1||""},{text:rel},{text:S.dr1r||""}],
+        [{text:"運転者"},{text:S.dr2||""},{text:rel},{text:S.dr2r||""}]]});
+    }
+  });
+  d.push({t:"h",text:"◎自動車検査証を添付します。"});
+  return d;
+}
+function lines(t){return Array.isArray(t)?t:[t];}
+var COLS=[26,24,26,24];
+
+/* ---- 画面に表示 ---- */
+function renderPaper(){
+  var box=$("paper"); box.textContent="";
+  buildDoc().forEach(function(b){
+    var el;
+    if(b.t==="table"){
+      el=document.createElement("table");
+      var cg=document.createElement("colgroup");
+      (b.cols||COLS).forEach(function(w){var c=document.createElement("col");c.style.width=w+"%";cg.appendChild(c);});
+      el.appendChild(cg);
+      b.rows.forEach(function(r){
+        var tr=document.createElement("tr");
+        r.forEach(function(c){var td=document.createElement("td"); if(c.span) td.colSpan=c.span; td.textContent=lines(c.text).join("\n"); tr.appendChild(td);});
+        el.appendChild(tr);
+      });
+    }else{
+      el=document.createElement("div"); el.className=b.t; if(b.text) el.textContent=b.text;
+    }
+    box.appendChild(el);
+  });
+}
+
+/* ---- Wordファイル（.docx）を端末の中で作る ---- */
+function x(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
+var RPR='<w:rFonts w:ascii="ＭＳ 明朝" w:hAnsi="ＭＳ 明朝" w:eastAsia="ＭＳ 明朝" w:cs="ＭＳ 明朝"/>';
+function wp(text,o){
+  o=o||{};
+  var r='<w:rPr>'+RPR+(o.title?'<w:b/><w:sz w:val="32"/><w:szCs w:val="32"/>':'<w:sz w:val="24"/><w:szCs w:val="24"/>')+'</w:rPr>';
+  return '<w:p><w:pPr><w:spacing w:before="'+(o.before||0)+'" w:after="'+(o.after||0)+'"/>'+(o.jc?'<w:jc w:val="'+o.jc+'"/>':'')+'</w:pPr><w:r>'+r+'<w:t xml:space="preserve">'+x(text)+'</w:t></w:r></w:p>';
+}
+function documentXml(){
+  var W=10206, body="";
+  buildDoc().forEach(function(b){
+    if(b.t==="title") body+=wp(b.text,{title:true,jc:"center",after:80});
+    else if(b.t==="right") body+=wp(b.text,{jc:"right"});
+    else if(b.t==="p") body+=wp(b.text);
+    else if(b.t==="h") body+=wp(b.text,{before:120});
+    else if(b.t==="gap") body+=wp("");
+    else if(b.t==="table"){
+      var gw=(b.cols||COLS).map(function(p){return Math.round(W*p/100);});
+      body+='<w:tbl><w:tblPr><w:tblW w:w="'+W+'" w:type="dxa"/><w:tblBorders>'+["top","left","bottom","right","insideH","insideV"].map(function(k){return '<w:'+k+' w:val="single" w:sz="4" w:space="0" w:color="000000"/>';}).join("")+'</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>'+gw.map(function(g){return '<w:gridCol w:w="'+g+'"/>';}).join("")+'</w:tblGrid>';
+      b.rows.forEach(function(r){
+        var i=0; body+='<w:tr>';
+        r.forEach(function(c){
+          var s=c.span||1, w=0; for(var k=0;k<s;k++) w+=gw[i+k]; i+=s;
+          body+='<w:tc><w:tcPr><w:tcW w:w="'+w+'" w:type="dxa"/>'+(s>1?'<w:gridSpan w:val="'+s+'"/>':'')+'</w:tcPr>'+lines(c.text).map(function(l){return wp(l);}).join("")+'</w:tc>';
+        });
+        body+='</w:tr>';
+      });
+      body+='</w:tbl>';
+    }
+  });
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+body+'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:right="850" w:bottom="850" w:left="850" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>';
+}
+var CRC=(function(){var t=[],n,c,k;for(n=0;n<256;n++){c=n;for(k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
+function crc32(u){var c=0xFFFFFFFF;for(var i=0;i<u.length;i++)c=CRC[(c^u[i])&0xFF]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+function zip(files){
+  var enc=new TextEncoder(), parts=[], cen=[], off=0;
+  function hdr(sig,extra,f){
+    var b=new Uint8Array(extra+f.n.length), dv=new DataView(b.buffer), p=0;
+    dv.setUint32(p,sig,true);p+=4;
+    if(extra===46){dv.setUint16(p,20,true);p+=2;}
+    dv.setUint16(p,20,true);p+=2; dv.setUint16(p,0x0800,true);p+=2; dv.setUint16(p,0,true);p+=2;
+    dv.setUint16(p,0,true);p+=2; dv.setUint16(p,0x21,true);p+=2;
+    dv.setUint32(p,f.crc,true);p+=4; dv.setUint32(p,f.d.length,true);p+=4; dv.setUint32(p,f.d.length,true);p+=4;
+    dv.setUint16(p,f.n.length,true);p+=2; dv.setUint16(p,0,true);p+=2;
+    if(extra===46){p+=6; dv.setUint32(p,0,true);p+=4; dv.setUint32(p,f.off,true);p+=4;}
+    b.set(f.n,extra); return b;
+  }
+  files.forEach(function(f){
+    var o={n:enc.encode(f[0]),d:enc.encode(f[1]),off:off}; o.crc=crc32(o.d);
+    var h=hdr(0x04034b50,30,o); parts.push(h,o.d); off+=h.length+o.d.length; cen.push(hdr(0x02014b50,46,o));
+  });
+  var cs=0; cen.forEach(function(c){parts.push(c);cs+=c.length;});
+  var e=new Uint8Array(22), ev=new DataView(e.buffer);
+  ev.setUint32(0,0x06054b50,true); ev.setUint16(8,files.length,true); ev.setUint16(10,files.length,true); ev.setUint32(12,cs,true); ev.setUint32(16,off,true);
+  parts.push(e);
+  var total=0; parts.forEach(function(p){total+=p.length;});
+  var out=new Uint8Array(total), q=0; parts.forEach(function(p){out.set(p,q);q+=p.length;});
+  return out;
+}
+function buildDocx(){
+  var H='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  return zip([
+    ["[Content_Types].xml",H+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>'],
+    ["_rels/.rels",H+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
+    ["word/_rels/document.xml.rels",H+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+    ["word/styles.xml",H+'<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr>'+RPR+'<w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="en-US" w:eastAsia="ja-JP"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="both"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="a"><w:name w:val="Normal"/></w:style></w:styles>'],
+    ["word/document.xml",documentXml()]
+  ]);
+}
+window.__buildDocx=function(){readAll();return Array.from(buildDocx());};
+
+/* ---- 保存と印刷 ---- */
+var inViewer=!!(window.claude&&window.claude.use), saver=null;
+if(inViewer){ try{ window.claude.use("downloads").then(function(d){saver=d;}).catch(function(){}); }catch(e){} }
+function say(t){$("out-msg").textContent=t;}
+$("btn-word").addEventListener("click",function(){
+  readAll(); say("");
+  var name=(T==="E"?"処分指導の保留を求める申立書":FORM[T].title)+".docx";
+  var blob=new Blob([buildDocx()],{type:"application/vnd.openxmlformats-officedocument.wordprocessingml.document"});
+  if(saver){
+    saver.save({filename:name,data:blob}).then(function(){say("Wordファイルを保存しました。");})
+      .catch(function(e){say(e&&e.code==="declined"?"保存を取りやめました。":"この画面ではWordの保存ができませんでした。ページのファイルをブラウザで開くと保存できます。");});
+    return;
+  }
+  if(inViewer){ say("この確認用の画面では、まだ保存の準備ができていません。少し待ってから、もう一度押してください。"); return; }
+  var a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click();
+  setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},1000);
+  say("Wordファイルを保存しました。");
+});
+$("btn-print").addEventListener("click",function(){
+  readAll(); renderPaper();
+  if(inViewer){ say("この確認用の画面では、印刷ができません。ページのファイルをブラウザで開くと、印刷とPDF保存ができます。"); return; }
+  window.print();
+});
+
+/* ---- 段階の切り替え ---- */
+function go(n){
+  readAll();
+  if(cur===0||n===0){ cur=n; }
+  applyType();
+  cur=Math.max(0,Math.min(steps.length-1,n));
+  applyType();
+  all("section[data-step]").forEach(function(s){ s.hidden=(s!==steps[cur]); });
+  var last=steps.length-1;
+  $("btn-back").hidden=(cur===0);
+  $("btn-next").hidden=(cur===last);
+  $("btn-next").textContent=(cur===last-1)?"申立書を表示する":"次へ";
+  if(cur===last){ renderPaper(); say(""); }
+}
+$("btn-next").addEventListener("click",function(){go(cur+1);window.scrollTo(0,0);});
+$("btn-back").addEventListener("click",function(){go(cur-1);window.scrollTo(0,0);});
+document.addEventListener("input",function(){readAll();});
+document.addEventListener("change",function(e){ if(e.target.name==="purpose"||e.target.name==="dis") go(0); else readAll(); });
+
+go(0);
+})();
+</script>
+</body>
+</html>
